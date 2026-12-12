@@ -211,6 +211,7 @@ label[hidden]{display:none}
 <header>
   <div class="who"><div class="av" id="av">O</div><div><small id="saud">Olá</small><b id="nome">Investidor</b></div></div>
   <div class="hbtn">
+    <span class="pill" id="nuvemPill" hidden data-go="ajustes" style="cursor:pointer" title="Status do salvamento na nuvem"><span class="dot" id="nuvemDot"></span><span id="nuvemTxt">nuvem</span></span>
     <span class="pill" title="Status das cotações" data-go="mercado" style="cursor:pointer"><span class="dot" id="dot"></span><span id="liveTxt">offline</span></span>
     <button class="ib" id="refresh" aria-label="Atualizar cotações"><svg class="i" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button>
     <button class="ib" id="eye" aria-label="Ocultar valores"><svg class="i" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
@@ -391,19 +392,29 @@ window.NUVEM=(()=>{
   const lk=k=>online&&user?`u:${user.id}:${k}`:k;
   const lget=k=>{try{const v=localStorage.getItem(lk(k));return v?JSON.parse(v):undefined}catch{return undefined}};
   const lset=(k,v)=>{try{localStorage.setItem(lk(k),JSON.stringify(v))}catch{}};
-  const st=(t,bad)=>{const e=$('#syncTxt');if(e){e.textContent=t;e.style.color=bad?'var(--dn)':''}};
+  let avisado=false;
+  const st=(t,bad,curto)=>{const e=$('#syncTxt');if(e){e.textContent=t;e.style.color=bad?'var(--dn)':''}
+    const pl=$('#nuvemPill');if(pl&&online&&user){pl.hidden=false;$('#nuvemTxt').textContent=curto||(bad?'não salvo':'salvo');$('#nuvemDot').className='dot '+(bad?'err':curto?'part':'on');pl.title=t}
+    if(bad&&!avisado){avisado=true;const el=$('#toast');if(el){el.textContent='⚠ '+t;el.classList.add('show');setTimeout(()=>el.classList.remove('show'),9000)}}
+    if(!bad)avisado=false};
+  const msgErro=e=>{const m=String(e?.message||e);return /schema cache|does not exist|relation/i.test(m)?'a tabela "carteiras" não existe no Supabase: rode o supabase.sql no SQL Editor':/permission denied|row-level security|violates/i.test(m)?'o Supabase recusou a gravação (permissão): rode o supabase.sql de novo no SQL Editor':/jwt|token|session/i.test(m)?'sua sessão expirou: saia e entre de novo':/fetch|network|failed/i.test(m)?'sem internet':m};
   async function salvar(){
-    tmr=null;if(!pend)return;pend=false;st('Salvando…');
-    const agora=new Date().toISOString();
-    const {error}=await sb.from('carteiras').upsert({user_id:user.id,dados,updated_at:agora});
-    if(error){pend=true;st('Não salvou na nuvem: '+error.message+'. Tentando de novo…',true);tmr=setTimeout(salvar,8000);return}
-    visto=agora;st('Salvo na nuvem às '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}));
+    tmr=null;if(!pend)return;pend=false;st('Salvando…',false,'salvando…');
+    const agora=new Date().toISOString();let res;
+    if(visto){res=await sb.from('carteiras').update({dados,updated_at:agora}).eq('user_id',user.id).eq('updated_at',visto).select('updated_at');
+      if(!res.error&&!res.data?.length){ // outro aparelho salvou antes: não sobrescreve
+        const {data:rem}=await sb.from('carteiras').select('updated_at').eq('user_id',user.id).maybeSingle();
+        if(rem){lset('_pend',false);SYNC.forEach(k=>{try{localStorage.removeItem(lk(k))}catch{}});st('Outro aparelho salvou alterações mais novas. Recarregando a versão mais recente…',true,'atualizando');setTimeout(()=>location.reload(),2500);return}
+        res=await sb.from('carteiras').upsert({user_id:user.id,dados,updated_at:agora}).select('updated_at')}}
+    else res=await sb.from('carteiras').upsert({user_id:user.id,dados,updated_at:agora}).select('updated_at');
+    if(res.error){pend=true;st('Não salvou na nuvem: '+msgErro(res.error)+'. Seus dados estão guardados neste aparelho; tentando de novo…',true);tmr=setTimeout(salvar,10000);return}
+    visto=res.data?.[0]?.updated_at||agora;lset('_pend',false);st('Salvo na nuvem às '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}));
   }
   const api={
     online,
     email:()=>user?.email||'',
     get(k,d){const v=online&&SYNC.includes(k)?dados[k]:lget(k);return v===undefined||v===null?d:v},
-    set(k,v){lset(k,v);if(!online||!SYNC.includes(k))return;dados[k]=v;pend=true;st('Alterações pendentes…');clearTimeout(tmr);tmr=setTimeout(salvar,1200)},
+    set(k,v){lset(k,v);if(!online||!SYNC.includes(k))return;dados[k]=v;pend=true;lset('_pend',new Date().toISOString());st('Alterações pendentes…',false,'salvando…');clearTimeout(tmr);tmr=setTimeout(salvar,1200)},
     pronto(){if(!online){$('#contaBox').hidden=true;iniciar();return}entrar()}
   };
   function iniciar(){if(iniciado)return;iniciado=true;document.body.classList.remove('locked');$('#auth').hidden=true;window.iniciarApp();
@@ -412,13 +423,18 @@ window.NUVEM=(()=>{
     $('#aMsg').textContent='Carregando sua carteira…';
     const {data,error}=await sb.from('carteiras').select('dados,updated_at').eq('user_id',user.id).maybeSingle();
     if(error){ // sem rede: usa a cópia deste navegador
-      SYNC.forEach(k=>{const v=lget(k);if(v!==undefined)dados[k]=v});iniciar();st('Sem conexão com a nuvem: mostrando a cópia deste aparelho. ('+error.message+')',true);return}
+      SYNC.forEach(k=>{const v=lget(k);if(v!==undefined)dados[k]=v});iniciar();st('Não consegui ler a nuvem ('+msgErro(error)+'). Mostrando a cópia deste aparelho.',true);return}
+    const local={};SYNC.forEach(k=>{const v=lget(k);if(v!==undefined)local[k]=v});
+    const temLocal=Object.keys(local).length&&(local['opc.ops']||[]).length+(local['opc.ext']||[]).length>0;
+    const pa=lget('_pend');
+    if(temLocal&&(!data||(pa&&new Date(pa)>new Date(data.updated_at)))){ // alterações deste aparelho que não chegaram à nuvem
+      dados={...(data?.dados||{}),...local};visto=data?.updated_at||null;iniciar();pend=true;st('Enviando para a nuvem alterações que ficaram neste aparelho…',false,'salvando…');salvar();return}
     dados=data?.dados||{};visto=data?.updated_at||null;SYNC.forEach(k=>{if(dados[k]!==undefined)lset(k,dados[k])});iniciar();
     st(data?'Dados salvos na nuvem':'Conta nova: o que você registrar fica salvo na nuvem');
   }
   // outro aparelho salvou? recarrega ao voltar para a aba
   document.addEventListener('visibilitychange',async()=>{if(!online||!user||document.hidden||pend)return;
-    const {data}=await sb.from('carteiras').select('updated_at').eq('user_id',user.id).maybeSingle();if(data&&visto&&data.updated_at>visto)location.reload()});
+    const {data}=await sb.from('carteiras').select('updated_at').eq('user_id',user.id).maybeSingle();if(data&&visto&&new Date(data.updated_at)>new Date(visto))location.reload()});
   addEventListener('beforeunload',e=>{if(pend){salvar();e.preventDefault();e.returnValue=''}});
   function entrar(){
     if(!window.supabase){document.body.classList.add('locked');$('#auth').hidden=false;$('#aMsg').textContent='Não consegui carregar o login. Verifique a internet e recarregue a página.';$('#aGo').disabled=true;$('#aModo').hidden=$('#aEsq').hidden=true;return}
