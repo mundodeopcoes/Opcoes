@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Controle de opções</title>
-<meta name="claude:search" content="App de controle de calls e puts na B3: posições com ticker, data, strike, prêmio, quantidade e notional, Black-Scholes, delta, break-even e payoff. Aba de extratos que importa as planilhas de negociação e movimentação da Área do Investidor da B3. Visual escuro futurista: fundo com partículas em movimento, cartões de vidro com brilho neon que segue o mouse, faixa de cotações rolando, radar de vencimentos animado e gráfico de payoff interativo. Tela de login com e-mail e senha; a carteira fica salva na nuvem e abre no celular e no PC.">
+<meta name="claude:search" content="App de controle de calls e puts na B3: posições com ticker, data, strike, prêmio, quantidade e notional, Black-Scholes, delta, break-even e payoff. Aba de extratos que importa as planilhas de negociação e movimentação da Área do Investidor da B3. Visual escuro futurista: fundo com partículas em movimento, cartões de vidro com brilho neon que segue o mouse, faixa de cotações rolando, radar de vencimentos animado e gráfico de payoff interativo. Tela de login com e-mail e senha; a carteira fica salva na nuvem e abre no celular e no PC. Gera relatório das operações em PDF.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -253,6 +253,7 @@ label[hidden]{display:none}
     <div class="seg" id="fTipo"><button data-v="" class="on">Todas</button><button data-v="CALL">Calls</button><button data-v="PUT">Puts</button></div>
     <input id="busca" placeholder="Buscar ticker ou ativo" style="max-width:220px">
     <button class="btn gh" id="impPlan" style="min-height:40px;padding:8px 14px">Importar planilha</button>
+    <button class="btn" id="pdfBtn" style="min-height:40px;padding:8px 14px">Relatório PDF</button>
   </div>
   <div class="card tbl scroll"><table id="tab" class="stack">
     <thead><tr><th>Ticker</th><th>Tipo</th><th>Op.</th><th>Data</th><th>Vencimento</th><th class="r">Dias</th><th class="r">Strike</th><th class="r">Prêmio</th><th class="r">Qtd</th><th class="r">Notional</th><th class="r">Total prêmio</th><th class="r">Rentab.</th><th class="r">Ativo na entrada</th><th class="r">Ativo hoje</th><th>Moneyness</th><th class="r">Opção hoje</th><th class="r">Delta</th><th class="r">Break-even</th><th class="r">Resultado</th><th></th></tr></thead>
@@ -320,8 +321,10 @@ label[hidden]{display:none}
   <div id="contaBox"><h2>Conta</h2>
   <div class="card" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div style="flex:1"><b id="contaEmail">—</b><span class="muted" style="display:block" id="syncTxt">Dados salvos na nuvem</span></div><button class="btn gh" id="sair">Sair</button></div></div>
   <h2>Backup</h2>
-  <div class="bar"><button class="btn gh" id="exp">Exportar tudo (JSON)</button><button class="btn gh" id="expCsv">Posições em CSV</button><button class="btn gh" id="impB">Importar backup</button><input type="file" id="imp" accept=".json" hidden></div>
-  <p class="muted">Dados salvos neste navegador. Exporte um backup de vez em quando.</p>
+  <div class="bar"><button class="btn gh" id="exp">Exportar tudo (JSON)</button><button class="btn gh" id="expCsv">Posições em CSV</button><button class="btn gh" id="impB">Importar backup</button><button class="btn gh" id="pdfBtn2">Relatório PDF</button><input type="file" id="imp" accept=".json" hidden></div>
+  <p class="muted" id="bkNota">Dados salvos neste navegador. Exporte um backup de vez em quando.</p>
+  <h2>Zerar dados</h2>
+  <div class="card" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div style="flex:1"><b>Apagar todas as operações</b><span class="muted" style="display:block">Apaga posições, extratos importados e parâmetros do IR desta conta. Nome, token e ajustes ficam. Faça um backup antes.</span></div><button class="btn gh" id="zerar" style="color:var(--dn);box-shadow:inset 0 0 0 1px rgba(255,77,125,.45)">Apagar tudo</button></div>
 </section>
 </div>
 
@@ -398,6 +401,7 @@ window.NUVEM=(()=>{
   }
   const api={
     online,
+    email:()=>user?.email||'',
     get(k,d){const v=online&&SYNC.includes(k)?dados[k]:lget(k);return v===undefined||v===null?d:v},
     set(k,v){lset(k,v);if(!online||!SYNC.includes(k))return;dados[k]=v;pend=true;st('Alterações pendentes…');clearTimeout(tmr);tmr=setTimeout(salvar,1200)},
     pronto(){if(!online){$('#contaBox').hidden=true;iniciar();return}entrar()}
@@ -479,12 +483,8 @@ let quotes=store.get('opc.quotes',{});
 let ext=store.get('opc.ext',[]);
 if(ext.some(e=>e.origem==='Movimentação'&&!e.v)){ext=ext.filter(e=>!(e.origem==='Movimentação'&&!e.v));store.set('opc.ext',ext)} // leitura antiga da Movimentação tinha sinais trocados: reimportar
 let editId=null,tipo='CALL',opSide='Compra';
-if(!ops){
-  const add=d=>{const x=new Date();x.setDate(x.getDate()+d);return ymd(x)};
-  ops=[{id:1,ticker:'PETRA420',tipo:'CALL',op:'Compra',ativo:'PETR4',data:add(-5),venc:add(36),strike:42,premio:.85,qtd:1000,taxa:0,status:'aberta',saida:null,exemplo:true},
-       {id:2,ticker:'VALEM620',tipo:'PUT',op:'Venda',ativo:'VALE3',data:add(-3),venc:add(5),strike:62,premio:1.12,qtd:500,taxa:0,status:'aberta',saida:null,exemplo:true}];
-  store.set('opc.ops',ops);
-}
+if(!ops){ops=[];store.set('opc.ops',ops)}
+if(ops.some(o=>o.exemplo)){ops=ops.filter(o=>!o.exemplo);store.set('opc.ops',ops)} // versões antigas criavam 2 operações de exemplo
 const save=()=>store.set('opc.ops',ops);
 
 // ---------- matemática ----------
@@ -965,7 +965,7 @@ $('#sheet').addEventListener('click',e=>{if(e.target.id==='sheet')$('#sheet').hi
 $('#fab').addEventListener('click',()=>openForm());$('#atNova').addEventListener('click',()=>openForm());
 
 // ---------- diálogo / toast ----------
-function ask(txt){return new Promise(res=>{$('#dlgTxt').innerHTML=txt;$('#dlg').hidden=false;const ins=$$('#dlg input');ins[0]?.focus();
+function ask(txt){return new Promise(res=>{$('#dlgTxt').innerHTML=txt;$('#dlg').hidden=false;const ins=$$('#dlg input,#dlg select');ins[0]?.focus();
   const done=v=>{$('#dlg').hidden=true;res(v)};$('#dlgOk').onclick=()=>done(ins.length>1?ins.map(i=>i.value):ins.length?ins[0].value:true);$('#dlgNo').onclick=()=>done(null)})}
 let tt;function toast(t){const el=$('#toast');el.textContent=t;el.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>el.classList.remove('show'),3500)}
 $('#tab').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
@@ -999,6 +999,67 @@ $('#imp').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)re
   save();store.set('opc.ir',irp);store.set('opc.ext',ext);store.set('opc.watch',watch);render();toast('Backup importado.')}catch{toast('Arquivo inválido.')}e.target.value=''});
 
 function render(){ir();inicio();table();watchR();extratos()}
+if(NUVEM.online)$('#bkNota').textContent='Seus dados ficam salvos na nuvem. O backup é uma cópia extra para guardar no computador.';
+$('#zerar').addEventListener('click',async()=>{
+  const n=ops.length+ext.length;if(!n){toast('Não há operações para apagar.');return}
+  const v=await ask(`Apagar <b>${ops.length} operações</b>${ext.length?` e <b>${ext.length} lançamentos de extrato</b>`:''}? Não dá para desfazer.<label style="margin-top:12px">Para confirmar, digite APAGAR<input autocomplete="off"></label>`);
+  if(v==null)return;if(String(v).trim().toUpperCase()!=='APAGAR'){toast('Nada foi apagado: confirmação incorreta.');return}
+  ops=[];ext=[];irp={prejC:0,prejD:0,alC:15,alD:20,pago:{}};save();store.set('opc.ext',ext);store.set('opc.ir',irp);heroV=0;render();toast('Dados apagados. A conta está zerada.')});
+
+// ---------- relatório em PDF ----------
+const loadJs=src=>new Promise((ok,no)=>{if(document.querySelector(`script[src="${src}"]`)){ok();return}const e=document.createElement('script');e.src=src;e.onload=ok;e.onerror=()=>no(new Error('não carregou '+src));document.head.appendChild(e)});
+async function relatorio(){
+  const prim=ops.map(o=>o.data).sort()[0]||today();
+  const v=await ask(`<b>Relatório de operações em PDF</b><label style="margin-top:12px">Período<select><option value="tudo">Tudo</option><option value="ano">Este ano</option><option value="mes">Este mês</option><option value="abertas">Só posições abertas</option><option value="periodo">Escolher datas abaixo</option></select></label><label style="margin-top:10px">De<input type="date" value="${prim}"></label><label style="margin-top:10px">Até<input type="date" value="${today()}"></label><p class="muted" style="margin:8px 0 0">As datas só valem para "Escolher datas". Conta pela data de entrada da operação.</p>`);
+  if(!v)return;const [per,de,ate]=v,t=today();
+  const sel=ops.filter(o=>per==='abertas'?o.status==='aberta':per==='ano'?o.data.slice(0,4)===t.slice(0,4):per==='mes'?o.data.slice(0,7)===t.slice(0,7):per==='periodo'?o.data>=(de||'0000')&&o.data<=(ate||'9999'):true).sort((a,b)=>a.data.localeCompare(b.data));
+  if(!sel.length){toast('Nenhuma operação nesse período.');return}
+  const perTxt={tudo:'Todas as operações',ano:'Ano de '+t.slice(0,4),mes:MES[+t.slice(5,7)-1]+'/'+t.slice(0,4),abertas:'Posições abertas em '+fd(t),periodo:`${fd(de)} a ${fd(ate)}`}[per];
+  toast('Gerando PDF…');
+  try{await loadJs('https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js');await loadJs('https://cdn.jsdelivr.net/npm/jspdf-autotable@5.0.9/dist/jspdf.plugin.autotable.min.js')}
+  catch{toast('Não consegui carregar o gerador de PDF. Verifique a internet.');return}
+  const R=x=>x==null||isNaN(x)?'—':x.toLocaleString('pt-BR',{style:'currency',currency:'BRL'}),SR=x=>x==null||isNaN(x)?'—':(x>0?'+':'')+R(x),N=x=>x==null||isNaN(x)||!x?'—':x.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const P=x=>x==null||isNaN(x)?'—':(x*100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})+'%';
+  const vendas=sel.filter(o=>o.op==='Venda'),premios=vendas.reduce((s,o)=>s+o.premio*o.qtd,0),pagos=sel.filter(o=>o.op==='Compra').reduce((s,o)=>s+o.premio*o.qtd,0);
+  const enc=sel.filter(o=>o.status==='encerrada'),ab=sel.filter(o=>o.status==='aberta');
+  const realiz=enc.reduce((s,o)=>s+(calc(o).res||0),0),aberto=ab.reduce((s,o)=>s+(calc(o).res||0),0);
+  const notional=ab.reduce((s,o)=>s+o.qtd*o.strike,0),reserva=ab.filter(o=>o.op==='Venda'&&o.tipo==='PUT').reduce((s,o)=>s+o.qtd*o.strike,0);
+  const {jsPDF}=window.jspdf,doc=new jsPDF({orientation:'landscape',unit:'mm',format:'a4'}),W=doc.internal.pageSize.getWidth(),H=doc.internal.pageSize.getHeight();
+  const INK=[16,22,36],CY=[18,140,170],MU=[110,120,140],UP=[10,140,90],DN=[200,40,80];
+  // cabeçalho
+  doc.setFillColor(5,7,13);doc.rect(0,0,W,30,'F');doc.setFillColor(62,224,255);doc.rect(0,30,W,1.2,'F');
+  doc.setTextColor(232,241,255);doc.setFont('helvetica','bold');doc.setFontSize(20);doc.text('Relatório de operações com opções',14,14);
+  doc.setFont('helvetica','normal');doc.setFontSize(10);doc.setTextColor(150,170,200);
+  doc.text([cfg.nome,NUVEM.email()].filter(Boolean).join(' · ')||'Investidor',14,22);
+  doc.text(`${perTxt} · ${sel.length} operaç${sel.length>1?'ões':'ão'}`,W-14,14,{align:'right'});
+  doc.text('Gerado em '+new Date().toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}),W-14,22,{align:'right'});
+  // quadros de resumo
+  const kp=[['Prêmios recebidos (vendas)',R(premios),UP],['Prêmios pagos (compras)',R(pagos),INK],['Resultado realizado',SR(realiz),realiz<0?DN:UP],['Resultado aberto (estimado)',SR(aberto),aberto<0?DN:UP],['Notional aberto',R(notional),INK],['Reserva para puts vendidas',R(reserva),INK]];
+  const bw=(W-28-5*4)/6;kp.forEach(([l,val,c],i)=>{const x=14+i*(bw+4);doc.setDrawColor(210,220,235);doc.setFillColor(246,249,253);doc.roundedRect(x,38,bw,20,2,2,'FD');
+    doc.setFontSize(8);doc.setTextColor(...MU);doc.text(l,x+3,44);doc.setFont('helvetica','bold');doc.setFontSize(12);doc.setTextColor(...c);doc.text(val,x+3,53);doc.setFont('helvetica','normal')});
+  const base={theme:'grid',styles:{font:'helvetica',fontSize:8.5,cellPadding:1.8,lineColor:[225,231,240],lineWidth:.2,textColor:INK},headStyles:{fillColor:[12,18,32],textColor:[232,241,255],fontStyle:'bold'},alternateRowStyles:{fillColor:[247,250,253]},margin:{left:14,right:14}};
+  // prêmios por ativo
+  const g={};for(const o of vendas){const x=g[o.ativo]||(g[o.ativo]={n:0,p:0,pk:0,r:0});x.n++;x.p+=o.premio*o.qtd;if(o.strike){x.pk+=o.premio*o.qtd;x.r+=o.strike*o.qtd}}
+  const ga=Object.entries(g).sort((a,b)=>b[1].p-a[1].p);
+  doc.setFont('helvetica','bold');doc.setFontSize(12);doc.setTextColor(...INK);doc.text('Prêmios por ativo',14,68);doc.setFont('helvetica','normal');
+  doc.autoTable({...base,startY:71,head:[['Ativo','Vendas','Prêmio recebido','Reserva comprometida','Rentabilidade']],
+    body:ga.length?[...ga.map(([a,x])=>[a,x.n,R(x.p),x.r?R(x.r):'—',x.r?P(x.pk/x.r):'—']),['Total',vendas.length,R(premios),R(ga.reduce((s,[,x])=>s+x.r,0)),'']]:[['Nenhuma venda de opção no período','','','','']],
+    columnStyles:{1:{halign:'right'},2:{halign:'right'},3:{halign:'right'},4:{halign:'right'}},
+    didParseCell:d=>{if(d.section==='body'&&d.row.index===ga.length&&ga.length)d.cell.styles.fontStyle='bold';if(d.section==='body'&&d.column.index===2&&ga.length)d.cell.styles.textColor=UP}});
+  // operações
+  let y=doc.lastAutoTable.finalY+10;if(y>H-40){doc.addPage();y=20}
+  doc.setFont('helvetica','bold');doc.setFontSize(12);doc.setTextColor(...INK);doc.text('Operações',14,y);doc.setFont('helvetica','normal');
+  const rows=sel.map(o=>{const c=calc(o);return [fd(o.data),o.ticker+(o.exercida?' (exercida)':''),o.tipo,o.op,o.ativo,fd(o.venc),N(o.strike),N(o.premio),o.qtd.toLocaleString('pt-BR'),R(o.premio*o.qtd),o.strike?R(c.notional):'—',o.status==='aberta'?'Aberta':'Encerrada',o.status==='aberta'?'—':o.saida?N(o.saida):'0,00',SR(c.res)]});
+  doc.autoTable({...base,startY:y+3,head:[['Entrada','Ticker','Tipo','Op.','Ativo','Vencimento','Strike','Prêmio','Qtd','Total prêmio','Notional','Status','Saída','Resultado']],body:rows,
+    columnStyles:{6:{halign:'right'},7:{halign:'right'},8:{halign:'right'},9:{halign:'right'},10:{halign:'right'},12:{halign:'right'},13:{halign:'right',fontStyle:'bold'}},
+    didParseCell:d=>{if(d.section==='body'&&d.column.index===13){const o=sel[d.row.index],r=calc(o).res;if(r!=null)d.cell.styles.textColor=r<0?DN:UP}}});
+  // rodapé
+  const np=doc.getNumberOfPages();for(let i=1;i<=np;i++){doc.setPage(i);doc.setFontSize(7.5);doc.setTextColor(...MU);
+    doc.text('Resultado aberto é estimativa: usa a cotação da B3 quando disponível, senão o preço teórico (Black-Scholes). Opção exercida: o prêmio entra no custo das ações. Não é recomendação de investimento.',14,H-7);
+    doc.text(`Página ${i} de ${np}`,W-14,H-7,{align:'right'})}
+  doc.save(`relatorio-opcoes-${t}.pdf`);toast('Relatório gerado.');
+}
+$('#pdfBtn').addEventListener('click',relatorio);$('#pdfBtn2').addEventListener('click',relatorio);
 document.addEventListener('pointermove',e=>{const c=e.target.closest?.('.card,.list');if(!c)return;const b=c.getBoundingClientRect();c.style.setProperty('--mx',e.clientX-b.left+'px');c.style.setProperty('--my',e.clientY-b.top+'px')});
 (()=>{const cv=$('#bgfx'),g=cv.getContext('2d'),still=matchMedia('(prefers-reduced-motion:reduce)').matches;let W,H,P=[],m={x:-1e4,y:-1e4};
   const size=()=>{const d=devicePixelRatio||1;W=innerWidth;H=innerHeight;cv.width=W*d;cv.height=H*d;g.setTransform(d,0,0,d,0,0);
